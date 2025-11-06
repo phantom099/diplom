@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>РПД Система - Backend Interface</title>
+    <style>
+        body { font-family: Arial; padding: 40px; text-align: center; }
+        .status { background: #e8f5e8; padding: 20px; border-radius: 10px; margin: 20px; }
+    </style>
+</head>
+<body>
+    <h1>🎯 РПД Система - Backend</h1>
+    <div class="status">
+        <h2>✅ Backend работает!</h2>
+        <p>API доступен на порту 3001</p>
+        <p>React фронтенд должен работать на <a href="http://localhost:3000">http://localhost:3000</a></p>
+    </div>
+    <div>
+        <h3>📡 Endpoints:</h3>
+        <ul style="text-align: left; display: inline-block;">
+            <li><a href="/api/status">GET /api/status</a></li>
+            <li><a href="/api/test-data">GET /api/test-data</a></li>
+            <li>POST /api/upload-excel</li>
+        </ul>
+    </div>
+</body>
+</html>

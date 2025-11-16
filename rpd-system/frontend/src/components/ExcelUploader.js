@@ -78,23 +78,37 @@ const ExcelUploader = () => {
         {error && <div className="error-message">{error}</div>}
       </div>
 
-      {result && <ResultDisplay data={result.data} />}
+      {result && (
+        <div className="result-section">
+          <h2>📊 Результаты обработки</h2>
+          <ResultDisplay data={result.data} />
+        </div>
+      )}
     </div>
   );
 };
 
-// Упрощенный компонент результата
+// Упрощенный и безопасный компонент для отображения результатов
 const ResultDisplay = ({ data }) => {
-  if (!data) return null;
+  if (!data || !data.disciplines) return null;
 
   return (
-    <div className="result-section">
-      <h2>📊 Результаты обработки</h2>
-      
+    <div>
       <div className="result-summary">
         <div className="success-message">
           ✅ Успешно обработано дисциплин: <strong>{data.disciplines.length}</strong>
         </div>
+        
+        {data.validation && (
+          <div className={`validation-summary ${data.validation.hasErrors ? 'has-errors' : 'no-errors'}`}>
+            🔍 Валидных дисциплин: <strong>{data.validation.validDisciplines}</strong> / {data.validation.totalDisciplines}
+            {data.validation.hasErrors && (
+              <div className="errors-count">
+                ❌ Ошибки в: {data.validation.errors.length} дисциплинах
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="table-container">
@@ -109,23 +123,33 @@ const ResultDisplay = ({ data }) => {
               <th>Лабораторные</th>
               <th>Всего часов</th>
               <th>Статус</th>
+              <th>Контроль</th>
             </tr>
           </thead>
           <tbody>
-            {data.disciplines.map((discipline, index) => (
-              <tr key={index} className={!discipline.validation.isValid ? 'row-invalid' : ''}>
-                <td>{index + 1}</td>
-                <td><strong>{discipline.name}</strong></td>
-                <td>{discipline.semester}</td>
-                <td>{discipline.lectures}</td>
-                <td>{discipline.practical}</td>
-                <td>{discipline.laboratory}</td>
-                <td className="total-hours">{discipline.total}</td>
-                <td className="status">
-                  {discipline.validation.isValid ? '✅' : '❌'}
-                </td>
-              </tr>
-            ))}
+            {data.disciplines.map((discipline, index) => {
+              const calculatedTotal = (discipline.lectures || 0) + (discipline.practical || 0) + (discipline.laboratory || 0);
+              const hoursMatch = discipline.total === calculatedTotal;
+              
+              return (
+                <tr key={index} className={!discipline.validation?.isValid ? 'row-invalid' : ''}>
+                  <td>{index + 1}</td>
+                  <td><strong>{discipline.name || 'Не указано'}</strong></td>
+                  <td>{discipline.semester || 'Не указано'}</td>
+                  <td>{discipline.lectures || 0}</td>
+                  <td>{discipline.practical || 0}</td>
+                  <td>{discipline.laboratory || 0}</td>
+                  <td className="total-hours">{discipline.total || 0}</td>
+                  <td className={hoursMatch ? 'hours-match' : 'hours-mismatch'}>
+                    {calculatedTotal}
+                  </td>
+                  <td className="status">
+                    {discipline.validation?.isValid ? '✅' : '❌'}
+                  </td>
+                  <td>{discipline.control || 'Не указано'}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

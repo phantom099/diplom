@@ -1,37 +1,50 @@
-// backend/src/index.js
-
 const express = require('express');
-const path = require('path');
-const app = express();
-const PORT = 3001;
+const cors = require('cors');
 
-// парсинг JSON тела запроса
-app.use(express.json());
+const { initDb } = require('./db');
 
-// ------------------------
-// Роуты
-// ------------------------
-const parseRoutes = require('./routes/parse');          // POST /api/parse-plan
-const disciplineRoutes = require('./routes/discipline'); // GET /api/disciplines, GET /api/disciplines/:index
-const rpdRoutes = require('./routes/rpd');              // POST /api/rpd/:index
+const uploadRoutes = require('./routes/upload');
+const parseRoutes = require('./routes/parse');
+const disciplineRoutes = require('./routes/discipline');
+const rpdRoutes = require('./routes/rpd');
 const rpdDocxRoutes = require('./routes/rpdDocx');
+const rpdRecordsRoutes = require('./routes/rpdRecords');
 
-// Подключение роутов
+const app = express();
+const PORT = Number(process.env.PORT || 3001);
+
+app.use(cors());
+app.use(express.json({ limit: '10mb' }));
+
+app.use('/api', uploadRoutes);
 app.use('/api', parseRoutes);
 app.use('/api', disciplineRoutes);
 app.use('/api', rpdRoutes);
-app.use('/api', rpdDocxRoutes); 
+app.use('/api', rpdDocxRoutes);
+app.use('/api', rpdRecordsRoutes);
 
-// ------------------------
-// Тест корневого маршрута
-// ------------------------
-app.get('/', (req, res) => {
-  res.send('RPD System Backend is running');
+app.get('/health', (req, res) => {
+  res.json({ ok: true });
 });
 
-// ------------------------
-// Запуск сервера
-// ------------------------
-app.listen(PORT, () => {
-  console.log(`Server started on http://localhost:${PORT}`);
+app.use((err, req, res, next) => {
+  console.error('Unhandled error:', err);
+  res.status(500).json({
+    error: 'Internal Server Error',
+    details: err?.message || String(err),
+  });
 });
+
+async function start() {
+  try {
+    await initDb();
+    app.listen(PORT, () => {
+      console.log(`Server started on http://localhost:${PORT}`);
+    });
+  } catch (err) {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  }
+}
+
+start();

@@ -10,9 +10,13 @@
   "author": "Bagryantsev O.M.",
   "license": "MIT",
   "dependencies": {
+    "cors": "^2.8.6",
     "docx": "^9.5.1",
-    "express": "^4.19.2",
+    "docxtemplater": "^3.55.1",
+    "express": "^4.22.1",
     "multer": "^2.0.2",
+    "pg": "^8.13.1",
+    "pizzip": "^3.1.7",
     "xlsx": "^0.18.5"
   }
 }

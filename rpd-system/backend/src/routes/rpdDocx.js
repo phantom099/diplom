@@ -114,32 +114,119 @@ function parseDeveloper(raw) {
   };
 }
 
-function parseGoalCompetencies(raw) {
-  return splitLines(raw)
+function normalizeDashLine(line) {
+  return String(line ?? "")
+    .replace(/[–—]/g, "—")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function parseLegacyCompetencyLines(raw) {
+  const lines = splitLines(raw).filter((line) => line.includes("|"));
+
+  return lines
     .map((line) => {
-      const parts = line.split("|").map((part) => part.trim()).filter(Boolean);
+      const parts = line
+        .split("|")
+        .map((part) => part.trim())
+        .filter(Boolean);
+
       if (parts.length < 2) return null;
 
       return {
-        goal_competency_code: parts[0],
-        goal_competency_indicator: parts.slice(1).join(" | "),
+        code: parts[0],
+        indicators: [parts.slice(1).join(" | ")],
       };
     })
     .filter(Boolean);
 }
 
-function parseFosCompetencies(raw) {
-  return splitLines(raw)
-    .map((line) => {
-      const parts = line.split("|").map((part) => part.trim()).filter(Boolean);
-      if (parts.length < 2) return null;
+function parseReadableCompetencyBlocks(raw) {
+  const lines = splitLines(raw).map(normalizeDashLine);
 
-      return {
-        fos_competency_code: parts[0],
-        fos_competency_indicators: parts.slice(1).join(" | "),
+  const result = [];
+  let current = null;
+
+  const pushCurrent = () => {
+    if (!current) return;
+
+    const code = s(current.code);
+    const indicators = Array.isArray(current.indicators)
+      ? current.indicators.map((item) => s(item)).filter(Boolean)
+      : [];
+
+    if (code || indicators.length) {
+      result.push({
+        code,
+        indicators,
+      });
+    }
+
+    current = null;
+  };
+
+  for (const line of lines) {
+    const competencyMatch = line.match(/^((?:УК|ОПК|ПК)-\d+)\s*[—-]\s*(.+)$/i);
+    if (competencyMatch) {
+      pushCurrent();
+      current = {
+        code: `${competencyMatch[1]} — ${s(competencyMatch[2])}`,
+        indicators: [],
       };
-    })
-    .filter(Boolean);
+      continue;
+    }
+
+    const indicatorMatch = line.match(/^((?:ИУК|ИОПК|ИПК)-\d+(?:\.\d+)?)\s*[—-]\s*(.+)$/i);
+    if (indicatorMatch) {
+      if (!current) {
+        current = {
+          code: "",
+          indicators: [],
+        };
+      }
+
+      current.indicators.push(`${indicatorMatch[1]} — ${s(indicatorMatch[2])}`);
+      continue;
+    }
+
+    if (!current) {
+      continue;
+    }
+
+    if (current.indicators.length > 0) {
+      current.indicators[current.indicators.length - 1] =
+        `${current.indicators[current.indicators.length - 1]} ${line}`.trim();
+    } else {
+      current.code = `${current.code} ${line}`.trim();
+    }
+  }
+
+  pushCurrent();
+
+  return result;
+}
+
+function parseCompetencyBlocks(raw) {
+  const legacy = parseLegacyCompetencyLines(raw);
+  if (legacy.length > 0) {
+    return legacy;
+  }
+
+  return parseReadableCompetencyBlocks(raw);
+}
+
+function parseGoalCompetencies(raw) {
+  return parseCompetencyBlocks(raw).map((item) => ({
+    goal_competency_code: s(item.code),
+    goal_competency_indicator: item.indicators.map((x) => s(x)).filter(Boolean).join("\n"),
+  }));
+}
+
+function parseFosCompetencies(raw) {
+  return parseCompetencyBlocks(raw).map((item) => ({
+    fos_competency_code: s(item.code),
+    fos_competency_indicators: item.indicators.map((x) => s(x)).filter(Boolean).join("\n"),
+  }));
 }
 
 function buildStudyWorkRows(workloadRows) {

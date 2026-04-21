@@ -42,17 +42,20 @@ async function getDisciplineByIndex(index) {
   );
 
   if (result.rowCount === 0) {
+    console.log('[RPD] discipline not found by index =', index);
     return null;
   }
 
   const row = result.rows[0];
-  return {
+  const discipline = {
     index: row.idx,
     name: row.name,
     hours: row.hours || {},
     semesters: row.semesters || {},
     ...(row.meta || {}),
   };
+
+  return discipline;
 }
 
 function pickCurrentDisciplineMeta(discipline = {}, draft = {}) {
@@ -113,7 +116,11 @@ function buildRecordResponse(row) {
 router.post('/rpd-records/:index', async (req, res) => {
   try {
     const index = decodeURIComponent(req.params.index);
+    console.log('[RPD:SAVE] index =', index);
+    console.log('[RPD:SAVE] body keys =', Object.keys(req.body || {}));
+
     const discipline = await getDisciplineByIndex(index);
+    console.log('[RPD:SAVE] discipline from DB =', discipline);
 
     if (!discipline) {
       return res.status(404).json({ error: 'Дисциплина не найдена' });
@@ -140,6 +147,24 @@ router.post('/rpd-records/:index', async (req, res) => {
       discipline,
       savedFrom: 'ui',
     };
+
+    console.log('[RPD:SAVE] payload =', {
+      disciplineIdx,
+      disciplineName,
+      disciplineNameNorm,
+      planYear,
+      planYearLabel: meta.planYearLabel,
+      direction: meta.direction,
+      profile: meta.profile,
+      qualification: meta.qualification,
+      studyForm: meta.studyForm,
+      faculty: meta.faculty,
+      department: meta.department,
+      controlForm: meta.controlForm,
+      semesterLabel: meta.semesterLabel,
+      workloadRows: workload.length,
+      thematicPlanRows: thematicPlan.length,
+    });
 
     const sql = `
       INSERT INTO rpd_records (
@@ -222,6 +247,7 @@ router.post('/rpd-records/:index', async (req, res) => {
     ];
 
     const result = await query(sql, params);
+    console.log('[RPD:SAVE] saved row =', result.rows[0]);
 
     return res.json({
       message: 'РПД сохранена в БД',
@@ -240,7 +266,10 @@ router.post('/rpd-records/:index', async (req, res) => {
 router.get('/rpd-records/current/:index', async (req, res) => {
   try {
     const index = decodeURIComponent(req.params.index);
+    console.log('[RPD:CURRENT] index =', index);
+
     const discipline = await getDisciplineByIndex(index);
+    console.log('[RPD:CURRENT] discipline =', discipline);
 
     if (!discipline) {
       return res.status(404).json({ error: 'Дисциплина не найдена' });
@@ -248,27 +277,56 @@ router.get('/rpd-records/current/:index', async (req, res) => {
 
     const disciplineName = text(discipline.name);
     const disciplineNameNorm = normalizeDisciplineName(disciplineName);
-    const direction = text(discipline.direction);
-    const profile = text(discipline.profile);
     const currentYear = parseYear(discipline.year);
 
-    let sql = `
-      SELECT *
-      FROM rpd_records
-      WHERE discipline_name_norm = $1
-        AND direction = $2
-        AND profile = $3
-    `;
-    const params = [disciplineNameNorm, direction, profile];
+    console.log('[RPD:CURRENT] lookup =', {
+      disciplineName,
+      disciplineNameNorm,
+      currentYear,
+    });
+
+    let result;
 
     if (currentYear !== null) {
-      sql += ` AND plan_year = $4 `;
-      params.push(currentYear);
+      result = await query(
+        `
+        SELECT *
+        FROM rpd_records
+        WHERE discipline_name_norm = $1
+          AND plan_year = $2
+        ORDER BY updated_at DESC
+        LIMIT 1
+        `,
+        [disciplineNameNorm, currentYear]
+      );
+
+      if (result.rowCount === 0) {
+        result = await query(
+          `
+          SELECT *
+          FROM rpd_records
+          WHERE discipline_name_norm = $1
+          ORDER BY plan_year DESC NULLS LAST, updated_at DESC
+          LIMIT 1
+          `,
+          [disciplineNameNorm]
+        );
+      }
+    } else {
+      result = await query(
+        `
+        SELECT *
+        FROM rpd_records
+        WHERE discipline_name_norm = $1
+        ORDER BY plan_year DESC NULLS LAST, updated_at DESC
+        LIMIT 1
+        `,
+        [disciplineNameNorm]
+      );
     }
 
-    sql += ` ORDER BY updated_at DESC LIMIT 1 `;
-
-    const result = await query(sql, params);
+    console.log('[RPD:CURRENT] found rows =', result.rowCount);
+    console.log('[RPD:CURRENT] row =', result.rows[0] || null);
 
     return res.json({
       record: buildRecordResponse(result.rows[0] || null),
@@ -286,7 +344,10 @@ router.get('/rpd-records/current/:index', async (req, res) => {
 router.get('/rpd-records/previous/:index', async (req, res) => {
   try {
     const index = decodeURIComponent(req.params.index);
+    console.log('[RPD:PREVIOUS] index =', index);
+
     const discipline = await getDisciplineByIndex(index);
+    console.log('[RPD:PREVIOUS] discipline =', discipline);
 
     if (!discipline) {
       return res.status(404).json({ error: 'Дисциплина не найдена' });
@@ -294,28 +355,57 @@ router.get('/rpd-records/previous/:index', async (req, res) => {
 
     const disciplineName = text(discipline.name);
     const disciplineNameNorm = normalizeDisciplineName(disciplineName);
-    const direction = text(discipline.direction);
-    const profile = text(discipline.profile);
     const currentYear = parseYear(discipline.year);
 
-    let sql = `
-      SELECT *
-      FROM rpd_records
-      WHERE discipline_name_norm = $1
-        AND direction = $2
-        AND profile = $3
-    `;
-    const params = [disciplineNameNorm, direction, profile];
+    console.log('[RPD:PREVIOUS] lookup =', {
+      disciplineName,
+      disciplineNameNorm,
+      currentYear,
+    });
+
+    let result;
 
     if (currentYear !== null) {
-      sql += ` AND plan_year IS NOT NULL AND plan_year < $4 `;
-      params.push(currentYear);
-      sql += ` ORDER BY plan_year DESC, updated_at DESC LIMIT 1 `;
+      result = await query(
+        `
+        SELECT *
+        FROM rpd_records
+        WHERE discipline_name_norm = $1
+          AND plan_year IS NOT NULL
+          AND plan_year < $2
+        ORDER BY plan_year DESC, updated_at DESC
+        LIMIT 1
+        `,
+        [disciplineNameNorm, currentYear]
+      );
+
+      if (result.rowCount === 0) {
+        result = await query(
+          `
+          SELECT *
+          FROM rpd_records
+          WHERE discipline_name_norm = $1
+          ORDER BY plan_year DESC NULLS LAST, updated_at DESC
+          LIMIT 1
+          `,
+          [disciplineNameNorm]
+        );
+      }
     } else {
-      sql += ` ORDER BY plan_year DESC NULLS LAST, updated_at DESC LIMIT 1 `;
+      result = await query(
+        `
+        SELECT *
+        FROM rpd_records
+        WHERE discipline_name_norm = $1
+        ORDER BY plan_year DESC NULLS LAST, updated_at DESC
+        LIMIT 1
+        `,
+        [disciplineNameNorm]
+      );
     }
 
-    const result = await query(sql, params);
+    console.log('[RPD:PREVIOUS] found rows =', result.rowCount);
+    console.log('[RPD:PREVIOUS] row =', result.rows[0] || null);
 
     return res.json({
       record: buildRecordResponse(result.rows[0] || null),

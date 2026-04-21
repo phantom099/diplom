@@ -41,7 +41,10 @@ async function upsertDiscipline(client, d, planMeta) {
     semesterLabel: String(d.semesterLabel ?? "").trim(),
   };
 
-  if (!idx || !name) return;
+  if (!idx || !name) {
+    console.log("[UPLOAD] skip discipline without idx/name =", { idx, name, raw: d });
+    return;
+  }
 
   await client.query(
     `
@@ -68,13 +71,22 @@ router.post(
   },
   async (req, res) => {
     const client = await pool.connect();
+
     try {
       if (!req.file) {
         return res.status(400).json({ error: 'Файл не загружен (поле должно называться "file")' });
       }
 
+      console.log("[UPLOAD] file =", {
+        originalname: req.file.originalname,
+        filename: req.file.filename,
+        path: req.file.path,
+      });
+
       const filePath = req.file.path;
       const workbook = XLSX.readFile(filePath);
+
+      console.log("[UPLOAD] workbook sheets =", workbook.SheetNames);
 
       let best = { sheetName: null, disciplines: [], meta: {} };
 
@@ -87,6 +99,13 @@ router.post(
         });
 
         const parsed = normalizePlan(raw);
+
+        console.log("[UPLOAD] parsed sheet =", {
+          sheetName,
+          disciplines: parsed.disciplines.length,
+          meta: parsed.meta || {},
+        });
+
         if (parsed.disciplines.length > best.disciplines.length) {
           best = {
             sheetName,
@@ -96,10 +115,20 @@ router.post(
         }
       }
 
+      console.log("[UPLOAD] best sheet =", best.sheetName);
+      console.log("[UPLOAD] disciplines parsed =", best.disciplines.length);
+      console.log("[UPLOAD] meta =", best.meta);
+      console.log("[UPLOAD] first 3 disciplines =", best.disciplines.slice(0, 3));
+
       await client.query("BEGIN");
+
       for (const d of best.disciplines) {
         await upsertDiscipline(client, d, best.meta);
       }
+
+      const check = await client.query('SELECT COUNT(*)::int AS count FROM disciplines');
+      console.log('[UPLOAD] disciplines in DB after upsert =', check.rows[0].count);
+
       await client.query("COMMIT");
 
       return res.json({

@@ -1,24 +1,56 @@
-const API_BASE = import.meta.env.VITE_API_BASE ?? ""; 
-// если proxy настроен -> оставь "" и ходи на /api/...
-// если без proxy -> сделай VITE_API_BASE="http://localhost:3001"
+const API_BASE = import.meta.env.VITE_API_BASE ?? "";
 
 export async function httpJSON<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(API_BASE + url, init);
+  const finalUrl = API_BASE + url;
+
+  console.log("[HTTP] request", {
+    url: finalUrl,
+    method: init?.method || "GET",
+    body: init?.body,
+  });
+
+  const res = await fetch(finalUrl, init);
+  const text = await res.text().catch(() => "");
+
+  console.log("[HTTP] response", {
+    url: finalUrl,
+    status: res.status,
+    ok: res.ok,
+    text,
+  });
+
   if (!res.ok) {
-    const text = await res.text().catch(() => "");
     throw new Error(`HTTP ${res.status}: ${text || res.statusText}`);
   }
-  return res.json() as Promise<T>;
+
+  return text ? (JSON.parse(text) as T) : ({} as T);
 }
 
 export async function httpUpload<T>(url: string, formData: FormData): Promise<T> {
-  const res = await fetch(API_BASE + url, {
+  const finalUrl = API_BASE + url;
+
+  console.log("[HTTP] upload request", {
+    url: finalUrl,
+    keys: Array.from(formData.keys()),
+  });
+
+  const res = await fetch(finalUrl, {
     method: "POST",
     body: formData,
   });
+
+  const text = await res.text().catch(() => "");
+
+  console.log("[HTTP] upload response", {
+    url: finalUrl,
+    status: res.status,
+    ok: res.ok,
+    text,
+  });
+
   if (!res.ok) {
-    const text = await res.text().catch(() => "");
     throw new Error(`HTTP ${res.status}: ${text || res.statusText}`);
   }
-  return res.json() as Promise<T>;
+
+  return text ? (JSON.parse(text) as T) : ({} as T);
 }

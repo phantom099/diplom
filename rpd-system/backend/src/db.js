@@ -1,10 +1,45 @@
+const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
+
 const { Pool, Client } = require('pg');
 
-const DB_HOST = process.env.PGHOST || 'localhost';
-const DB_PORT = Number(process.env.PGPORT || 5432);
-const DB_USER = process.env.PGUSER || process.env.USER || 'postgres';
-const DB_PASSWORD = process.env.PGPASSWORD || '';
-const TARGET_DB = process.env.PGDATABASE || 'rpd_system';
+function parseConnectionConfig() {
+  const connectionString = String(process.env.DATABASE_URL || '').trim();
+
+  if (connectionString) {
+    const url = new URL(connectionString);
+
+    return {
+      host: process.env.PGHOST || url.hostname || 'localhost',
+      port: Number(process.env.PGPORT || url.port || 5432),
+      user:
+        process.env.PGUSER ||
+        decodeURIComponent(url.username || process.env.USER || 'postgres'),
+      password:
+        process.env.PGPASSWORD ||
+        decodeURIComponent(url.password || ''),
+      database:
+        process.env.PGDATABASE ||
+        decodeURIComponent((url.pathname || '').replace(/^\//, '') || 'rpd_system'),
+    };
+  }
+
+  return {
+    host: process.env.PGHOST || 'localhost',
+    port: Number(process.env.PGPORT || 5432),
+    user: process.env.PGUSER || process.env.USER || 'postgres',
+    password: process.env.PGPASSWORD || '',
+    database: process.env.PGDATABASE || 'rpd_system',
+  };
+}
+
+const DB_CONFIG = parseConnectionConfig();
+
+const DB_HOST = DB_CONFIG.host;
+const DB_PORT = DB_CONFIG.port;
+const DB_USER = DB_CONFIG.user;
+const DB_PASSWORD = DB_CONFIG.password;
+const TARGET_DB = DB_CONFIG.database;
 
 let internalPool = null;
 
@@ -15,6 +50,8 @@ function quoteIdent(value) {
 function normalizeDisciplineName(value) {
   return String(value ?? '')
     .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[«»"]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -90,7 +127,7 @@ async function ensureDatabaseExists() {
 
     if (existsResult.rowCount === 0) {
       await client.query(`CREATE DATABASE ${quoteIdent(TARGET_DB)}`);
-      console.log(`Database created: ${TARGET_DB}`);
+      console.log(`[DB] Database created: ${TARGET_DB}`);
     }
   } catch (err) {
     if (err && err.code !== '42P04') {
@@ -277,6 +314,14 @@ async function ensureSeedData() {
 }
 
 async function initDb() {
+  console.log('[DB] DATABASE_URL =', process.env.DATABASE_URL || '(empty)');
+  console.log('[DB] Effective config =', {
+    host: DB_HOST,
+    port: DB_PORT,
+    user: DB_USER,
+    database: TARGET_DB,
+  });
+
   await ensureDatabaseExists();
 
   internalPool = new Pool({
@@ -288,15 +333,21 @@ async function initDb() {
     max: 10,
   });
 
-  await pool.query('SELECT 1');
+  const ping = await internalPool.query(
+    'SELECT current_database() AS db, current_user AS usr'
+  );
+  console.log('[DB] Connected as =', ping.rows[0]);
 
   await ensureBaseTables();
   await ensureRpdRecordsTable();
   await ensureSeedData();
 
-  console.log(
-    `PostgreSQL connected as "${DB_USER}" to "${TARGET_DB}", tables are ready`
-  );
+  const d1 = await internalPool.query('SELECT COUNT(*)::int AS count FROM disciplines');
+  const d2 = await internalPool.query('SELECT COUNT(*)::int AS count FROM rpd_records');
+
+  console.log('[DB] disciplines count =', d1.rows[0].count);
+  console.log('[DB] rpd_records count =', d2.rows[0].count);
+  console.log('[DB] PostgreSQL ready');
 }
 
 module.exports = {

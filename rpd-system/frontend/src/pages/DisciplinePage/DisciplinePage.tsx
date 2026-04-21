@@ -10,6 +10,10 @@ import type { Discipline } from "../../types/discipline";
 import WorkloadTable from "../../components/WorkloadTable";
 import ThematicPlanTable from "../../components/ThematicPlanTable";
 import { exportDraftToWord } from "../../utils/exportWord";
+import {
+  competencyItems,
+  findCompetencyByCode,
+} from "../../data/competencyPool";
 
 import {
   createDraftFromDiscipline,
@@ -161,12 +165,14 @@ function AreaField({
   onChange,
   placeholder,
   rows = 4,
+  readOnly = false,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
   rows?: number;
+  readOnly?: boolean;
 }) {
   return (
     <label style={{ display: "grid", gap: 6 }}>
@@ -174,6 +180,7 @@ function AreaField({
       <textarea
         rows={rows}
         value={value}
+        readOnly={readOnly}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
       />
@@ -181,8 +188,54 @@ function AreaField({
   );
 }
 
+function uniqueStrings(values: string[]) {
+  return Array.from(new Set(values.filter(Boolean)));
+}
+
+function extractCompetencyCodesFromText(text: string) {
+  const matches = text.match(/(?:УК|ОПК|ПК)-\d+/g) ?? [];
+  return uniqueStrings(matches);
+}
+
+function formatCompetencyText(codes: string[]) {
+  const blocks = uniqueStrings(codes)
+    .map((code) => findCompetencyByCode(code))
+    .filter(Boolean)
+    .map((item) => {
+      if (!item) return "";
+
+      const lines = [
+        `${item.code} — ${item.name}`,
+        ...item.indicators.map((indicator) => {
+          return `${indicator.code} — ${indicator.text}`;
+        }),
+      ];
+
+      return lines.join("\n");
+    })
+    .filter(Boolean);
+
+  return blocks.join("\n\n");
+}
+
+function normalizeCompetencySections(sections: DraftSections): DraftSections {
+  const text = (
+    sections.goalsCompetencies?.trim() || sections.fosCompetencies?.trim() || ""
+  ).trim();
+
+  return {
+    ...sections,
+    goalsCompetencies: text,
+    fosCompetencies: text,
+  };
+}
+
 function mergePreviousDraft(previous: RpdDraft, discipline: Discipline): RpdDraft {
   const base = createDraftFromDiscipline(discipline);
+  const mergedSections = normalizeCompetencySections({
+    ...base.sections,
+    ...previous.sections,
+  });
 
   return {
     ...base,
@@ -201,10 +254,7 @@ function mergePreviousDraft(previous: RpdDraft, discipline: Discipline): RpdDraf
       ...base.approval,
       ...previous.approval,
     },
-    sections: {
-      ...base.sections,
-      ...previous.sections,
-    },
+    sections: mergedSections,
     workload:
       Array.isArray(previous.workload) && previous.workload.length
         ? previous.workload
@@ -237,6 +287,9 @@ export default function DisciplinePage() {
   );
   const [workloadRows, setWorkloadRows] = useState<WorkloadRow[]>([]);
   const [thematicPlanRows, setThematicPlanRows] = useState<ThematicPlanRow[]>([]);
+  const [selectedCompetencyCodes, setSelectedCompetencyCodes] = useState<string[]>(
+    []
+  );
 
   const [hasDraft, setHasDraft] = useState(false);
   const [recordLoading, setRecordLoading] = useState(false);
@@ -280,17 +333,26 @@ export default function DisciplinePage() {
       setDraftSections(createEmptySections());
       setWorkloadRows([]);
       setThematicPlanRows([]);
+      setSelectedCompetencyCodes([]);
       return;
     }
+
+    const normalizedSections = normalizeCompetencySections(
+      draft.sections ?? createEmptySections()
+    );
+    const codes = extractCompetencyCodesFromText(
+      normalizedSections.goalsCompetencies || normalizedSections.fosCompetencies
+    );
 
     setHasDraft(true);
     setDraftGoal(draft.goal || "");
     setDraftTasks(draft.tasks || "");
     setDraftTitlePage(draft.titlePage ?? createEmptyTitlePage());
     setDraftApproval(draft.approval ?? createEmptyApproval());
-    setDraftSections(draft.sections ?? createEmptySections());
+    setDraftSections(normalizedSections);
     setWorkloadRows(draft.workload ?? []);
     setThematicPlanRows(draft.thematicPlan ?? []);
+    setSelectedCompetencyCodes(codes);
   }
 
   useEffect(() => {
@@ -344,6 +406,7 @@ export default function DisciplinePage() {
     if (!discipline || !index) return null;
 
     const base = loadDraft(index, discipline) ?? createDraftFromDiscipline(discipline);
+    const syncedSections = normalizeCompetencySections(draftSections);
 
     return {
       ...base,
@@ -351,7 +414,7 @@ export default function DisciplinePage() {
       tasks: draftTasks,
       titlePage: draftTitlePage,
       approval: draftApproval,
-      sections: draftSections,
+      sections: syncedSections,
       workload: workloadRows,
       thematicPlan: thematicPlanRows,
       updatedAt: new Date().toISOString(),
@@ -442,6 +505,41 @@ export default function DisciplinePage() {
     setError("");
   };
 
+  const onApplySelectedCompetencies = () => {
+    if (!selectedCompetencyCodes.length) {
+      setError("Выбери хотя бы одну компетенцию.");
+      return;
+    }
+
+    const formatted = formatCompetencyText(selectedCompetencyCodes);
+
+    if (!formatted.trim()) {
+      setError("Не удалось собрать текст компетенций.");
+      return;
+    }
+
+    setDraftSections((prev) =>
+      normalizeCompetencySections({
+        ...prev,
+        goalsCompetencies: formatted,
+        fosCompetencies: formatted,
+      })
+    );
+    setError("");
+  };
+
+  const onClearSelectedCompetencies = () => {
+    setSelectedCompetencyCodes([]);
+    setDraftSections((prev) =>
+      normalizeCompetencySections({
+        ...prev,
+        goalsCompetencies: "",
+        fosCompetencies: "",
+      })
+    );
+    setError("");
+  };
+
   const onExportWord = () => {
     const d = buildDraft();
     if (!d) return;
@@ -466,7 +564,24 @@ export default function DisciplinePage() {
     key: K,
     value: DraftSections[K]
   ) {
-    setDraftSections((prev) => ({ ...prev, [key]: value }));
+    setDraftSections((prev) => {
+      if (key === "goalsCompetencies" || key === "fosCompetencies") {
+        return normalizeCompetencySections({
+          ...prev,
+          goalsCompetencies: String(value ?? ""),
+          fosCompetencies: String(value ?? ""),
+        });
+      }
+
+      return {
+        ...prev,
+        [key]: value,
+      };
+    });
+
+    if (key === "goalsCompetencies" || key === "fosCompetencies") {
+      setSelectedCompetencyCodes(extractCompetencyCodesFromText(String(value ?? "")));
+    }
   }
 
   return (
@@ -644,12 +759,52 @@ export default function DisciplinePage() {
                     onChange={setDraftTasks}
                     rows={4}
                   />
+
+                  <div style={{ display: "grid", gap: 8 }}>
+                    <label style={{ display: "grid", gap: 6 }}>
+                      <span style={{ fontSize: 14, color: "var(--muted)" }}>
+                        Выбор компетенций из справочника
+                      </span>
+                      <select
+                        multiple
+                        value={selectedCompetencyCodes}
+                        onChange={(e) => {
+                          const values = Array.from(e.target.selectedOptions).map(
+                            (option) => option.value
+                          );
+                          setSelectedCompetencyCodes(values);
+                        }}
+                        style={{ minHeight: 220 }}
+                      >
+                        {competencyItems.map((item) => (
+                          <option key={item.code} value={item.code}>
+                            {item.code} — {item.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <button type="button" onClick={onApplySelectedCompetencies}>
+                        Подставить выбранные компетенции в 1.3 и 7.0.1
+                      </button>
+                      <button type="button" onClick={onClearSelectedCompetencies}>
+                        Очистить компетенции
+                      </button>
+                    </div>
+
+                    <div style={{ fontSize: 13, color: "var(--muted)" }}>
+                      Можно выбрать несколько компетенций. Индикаторы подставятся
+                      автоматически, а пункты 1.3 и 7.0.1 будут одинаковыми.
+                    </div>
+                  </div>
+
                   <AreaField
                     label="1.3. Компетенции и индикаторы"
                     value={draftSections.goalsCompetencies}
                     onChange={(value) => updateSection("goalsCompetencies", value)}
-                    placeholder="По одной строке: ПК-1 | Индикатор"
-                    rows={5}
+                    placeholder="Здесь можно и вручную править текст, но 7.0.1 будет синхронизироваться с этим полем"
+                    rows={12}
                   />
                 </div>
               </section>
@@ -816,9 +971,10 @@ export default function DisciplinePage() {
                   <AreaField
                     label="7.0.1. Компетенции для ФОС"
                     value={draftSections.fosCompetencies}
-                    onChange={(value) => updateSection("fosCompetencies", value)}
-                    placeholder="По одной строке: ПК-1 | Индикатор"
-                    rows={5}
+                    onChange={() => {}}
+                    placeholder="Поле синхронизируется с пунктом 1.3"
+                    rows={12}
+                    readOnly
                   />
                   <AreaField
                     label="7.1. Методы контроля и оценивания"
